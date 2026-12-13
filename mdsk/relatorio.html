@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Relatório: device driver mdsk para Linux</title>
+<style>
+@page { size: A4; margin: 2cm; }
+body { font: 11pt/1.4 "Segoe UI", "Ubuntu", Arial, sans-serif; color: #111; max-width: 17cm; margin: 0 auto; }
+h1 { font-size: 18pt; margin: 0 0 2pt; }
+h2 { font-size: 13pt; margin: 16pt 0 4pt; break-after: avoid; }
+p { margin: 0 0 6pt; }
+.topico { break-inside: avoid; }
+table { border-collapse: collapse; width: 100%; font-size: 10pt; margin: 4pt 0 8pt; }
+th, td { border: 1px solid #999; padding: 3pt 6pt; text-align: left; vertical-align: top; }
+th { background: #eee; }
+code { font-family: Consolas, "Ubuntu Mono", monospace; font-size: 0.93em; }
+.preencher { background: #ffef7a; }
+</style>
+</head>
+<body>
+<h1>Implementação de um device driver para Linux: mdsk</h1>
+<p>Aluno: Joao <span class="preencher">[sobrenome / cartão / turma]</span></p>
+
+<h2>1. Descrição do ambiente</h2>
+<table>
+<tr><th>Item</th><th>Valor</th></tr>
+<tr><td>Virtualização</td><td>Oracle VirtualBox 7.2.6 (hospedeiro Windows 11)</td></tr>
+<tr><td>Arquitetura da VM</td><td>x86_64, 4 CPUs, 6 GiB de RAM, firmware BIOS (Secure Boot não se aplica)</td></tr>
+<tr><td>Distribuição</td><td>Ubuntu 26.04 LTS (Resolute Raccoon), Desktop</td></tr>
+<tr><td>Kernel em execução</td><td><code>7.0.0-48-generic</code> (<code>#48-Ubuntu SMP PREEMPT_DYNAMIC</code>)</td></tr>
+<tr><td>Origem do kernel</td><td>Distribuição (pacote <code>linux-image-7.0.0-48-generic</code>)</td></tr>
+<tr><td>Kernel headers</td><td><code>linux-headers-7.0.0-48-generic</code></td></tr>
+<tr><td>Ferramentas</td><td>gcc <span class="preencher">[versão]</span>, GNU Make <span class="preencher">[versão]</span> (pacote <code>build-essential</code>)</td></tr>
+</table>
+<p><b>Justificativa do kernel.</b> O enunciado recomenda a série 6.18. Foi usado o kernel 7.0 fornecido pelo Ubuntu 26.04 LTS porque os headers da mesma versão estão no repositório oficial, o que garante a correspondência exata exigida para módulos externos. As interfaces usadas pelo driver (<code>cdev</code>, <code>class_create</code> com um argumento, <code>mutex</code>, <code>copy_to_user</code> e <code>copy_from_user</code>) são as mesmas da série 6.18.</p>
+
+<div class="topico" data-t="1"><h2>2. Bibliotecas (header files) necessárias à compilação de drivers</h2>
+<p>Um módulo executa em espaço de kernel e não pode usar a biblioteca C (<code>stdio.h</code>, <code>stdlib.h</code>): só enxerga funções do próprio kernel. Os headers vêm do pacote <code>linux-headers</code>, acessível em <code>/lib/modules/$(uname -r)/build</code>, e devem corresponder exatamente ao kernel em execução. O mdsk usa principalmente: <code>linux/module.h</code> e <code>linux/init.h</code> (entrada, saída e licença); <code>linux/fs.h</code> (<code>file_operations</code> e números de dispositivo); <code>linux/cdev.h</code> (registro do dispositivo de caracteres); <code>linux/device.h</code> (classe e criação dos nós em <code>/dev</code>); <code>linux/uaccess.h</code> (cópia entre usuário e kernel); <code>linux/mutex.h</code> (sincronização); e <code>linux/slab.h</code> (<code>kzalloc</code> e <code>kfree</code>).</p></div>
+
+<div class="topico" data-t="1"><h2>3. Concorrência na implementação de drivers</h2>
+<p>O código de um driver pode ser executado ao mesmo tempo por vários processos, em vários núcleos, e sofrer preempção no meio de uma operação. No mdsk, duas escritas simultâneas poderiam intercalar bytes no vetor, e dois <code>open()</code> simultâneos poderiam ambos ver o dispositivo como livre. Um único mutex protege o vetor e os indicadores de “aberto”. O mutex é adequado porque <code>copy_to_user</code> e <code>copy_from_user</code> podem dormir em uma falta de página, o que é proibido com um spinlock. <code>mutex_lock_interruptible</code> permite que um sinal interrompa a espera (<code>-ERESTARTSYS</code>), e todo caminho de saída, inclusive de erro, libera o mutex. O campo <code>.owner = THIS_MODULE</code> impede a remoção do módulo com dispositivos abertos.</p></div>
+
+<div class="topico" data-t="1"><h2>4. Compilação, ligação e carregamento do código do driver</h2>
+<p>O Makefile declara <code>obj-m += mdsk.o</code> e chama o kbuild no diretório dos headers, reutilizando regras e configuração do kernel instalado, sem recompilá-lo. O gcc gera <code>mdsk.o</code>; o modpost confere os símbolos externos e gera <code>mdsk.mod.c</code>, com os metadados (vermagic, licença, dependências); a ligação dos dois produz <code>mdsk.ko</code>, um objeto ELF relocável. A ligação final é dinâmica: o <code>insmod</code> entrega o arquivo ao kernel (<code>finit_module</code>), que confere o vermagic, aloca memória, resolve os símbolos, aplica as relocações e executa a função de <code>module_init</code>. O <code>lsmod</code> lista os módulos carregados e o <code>rmmod</code> chama <code>delete_module</code>, que executa a função de <code>module_exit</code> se o módulo não estiver em uso.</p></div>
+
+<div class="topico" data-t="1"><h2>5. Tabela de símbolos do kernel e sua finalidade</h2>
+<p>A tabela associa nomes de funções e variáveis globais do kernel aos seus endereços, e é o que permite a ligação dinâmica de módulos: quando <code>mdsk.ko</code> usa <code>cdev_add</code>, o carregador procura o nome e preenche o endereço no código do módulo. Só ficam disponíveis aos módulos os símbolos exportados com <code>EXPORT_SYMBOL</code> ou <code>EXPORT_SYMBOL_GPL</code> (este restrito a módulos de licença compatível com a GPL, caso de <code>class_create</code>). Módulos também podem exportar símbolos para outros módulos. Os símbolos podem ser vistos em <code>/proc/kallsyms</code>, e o arquivo <code>Module.symvers</code> registra os exportados e seus CRCs, usados para verificar a compatibilidade de versão. Se um símbolo não for encontrado, o <code>insmod</code> falha com “Unknown symbol”.</p></div>
+
+<div class="topico" data-t="1"><h2>6. Parâmetros de drivers</h2>
+<p>Parâmetros configuram um módulo no carregamento, sem recompilá-lo. São variáveis globais declaradas com <code>module_param(nome, tipo, permissão)</code>, de <code>linux/moduleparam.h</code>, com tipos como <code>int</code>, <code>bool</code> e <code>charp</code>; <code>MODULE_PARM_DESC</code> define a descrição mostrada pelo <code>modinfo</code>. O valor é passado no <code>insmod</code> (por exemplo, <code>insmod driver.ko debug=1</code>), em <code>/etc/modprobe.d</code> quando se usa <code>modprobe</code>, ou na linha de boot para código embutido no kernel. A permissão controla o acesso em <code>/sys/module/&lt;nome&gt;/parameters/</code>, e 0 oculta o parâmetro. Como o valor vem do usuário, o driver deve validá-lo. O mdsk não usa parâmetros, pois o enunciado fixa a capacidade e o número de dispositivos.</p></div>
+
+<h2>7. Decisões de implementação</h2>
+<table>
+<tr><th>Requisito</th><th>Solução no mdsk</th></tr>
+<tr><td>Vetor de 32 KiB compartilhado, zerado e persistente</td><td>Alocado com <code>kzalloc</code> no carregamento e liberado só na remoção do módulo</td></tr>
+<tr><td>Criação e remoção de <code>/dev/mdsk0</code> e <code>/dev/mdsk1</code></td><td><code>alloc_chrdev_region</code>, <code>class_create</code>, <code>cdev_add</code> e <code>device_create</code>; a saída desfaz tudo em ordem inversa</td></tr>
+<tr><td>Um processo por dispositivo</td><td>Indicador por dispositivo, testado e marcado sob o mutex; <code>-EBUSY</code> se já estiver aberto</td></tr>
+<tr><td>Ponteiros independentes, iniciando em 0</td><td><code>f_pos</code> da <code>struct file</code>, criada a cada abertura</td></tr>
+<tr><td>Limite de capacidade</td><td>Leitura no fim retorna 0 (EOF); escrita transfere só o que cabe e, com o vetor cheio, retorna <code>-ENOSPC</code></td></tr>
+<tr><td>Posicionamento (opcional)</td><td><code>llseek</code> com <code>fixed_size_llseek</code>, limitado ao tamanho do vetor</td></tr>
+</table>
+
+<h2>8. Evidências</h2>
+<p>O arquivo <code>evidencias.txt</code>, gerado na VM por <code>evidencias.sh</code>, registra os comandos e as saídas da identificação do ambiente, da instalação das ferramentas, da compilação, do carregamento, dos testes e da remoção do módulo. A aplicação <code>teste.c</code> cobre os seis itens pedidos no enunciado e um teste adicional de concorrência, em que dois processos acessam o vetor inteiro ao mesmo tempo, um por dispositivo, e nenhuma leitura pode conter dados intercalados.</p>
+</body>
+</html>
