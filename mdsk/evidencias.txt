@@ -1,0 +1,296 @@
+
+########## 1. Identificacao do ambiente ##########
+
+$ date
+Sun Dec 13 21:49:36 UTC 2026
+
+$ systemd-detect-virt
+oracle
+
+$ uname -a
+Linux sisopFunciona 7.0.0-48-generic #48-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 13:12:37 UTC 2026 x86_64 GNU/Linux
+
+$ uname -r
+7.0.0-48-generic
+
+$ uname -m
+x86_64
+
+$ cat /etc/os-release
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+NAME="Ubuntu"
+VERSION_ID="26.04"
+VERSION="26.04.1 LTS (Resolute Raccoon)"
+VERSION_CODENAME=resolute
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=resolute
+LOGO=ubuntu-logo
+
+########## 2. Ferramentas de desenvolvimento ##########
+
+$ sudo apt-get update -qq
+
+$ sudo apt-get install -y build-essential linux-headers-$(uname -r)
+Reading package lists...
+Building dependency tree...
+Reading state information...
+build-essential is already the newest version (12.12ubuntu2.26.04.2).
+linux-headers-7.0.0-48-generic is already the newest version (7.0.0-48.48).
+linux-headers-7.0.0-48-generic set to manually installed.
+Solving dependencies...
+The following packages were automatically installed and are no longer required:
+  libflashrom1 libftdi1-2 libjcat1
+Use 'sudo apt autoremove' to remove them.
+0 upgraded, 0 newly installed, 0 to remove and 51 not upgraded.
+
+$ gcc --version | head -n 1
+gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+
+$ make --version | head -n 1
+GNU Make 4.4.1
+
+$ dpkg -l "linux-image-$(uname -r)" "linux-headers-$(uname -r)" build-essential | grep ^ii
+ii  build-essential                12.12ubuntu2.26.04.2 amd64        Informational list of build-essential packages
+ii  linux-headers-7.0.0-48-generic 7.0.0-48.48          amd64        Linux kernel headers for version 7.0.0
+ii  linux-image-7.0.0-48-generic   7.0.0-48.48          amd64        Signed kernel image generic
+
+$ ls -l /lib/modules/$(uname -r)/build
+lrwxrwxrwx 1 root root 39 Dec  2 09:32 /lib/modules/7.0.0-48-generic/build -> /usr/src/linux-headers-7.0.0-48-generic
+
+########## 3. Compilacao do modulo ##########
+
+$ make clean
+make -C /lib/modules/7.0.0-48-generic/build M=/home/vboxuser/T5-Driver/mdsk clean
+make[1]: Entering directory '/usr/src/linux-headers-7.0.0-48-generic'
+make[2]: Entering directory '/home/vboxuser/T5-Driver/mdsk'
+make[2]: Leaving directory '/home/vboxuser/T5-Driver/mdsk'
+make[1]: Leaving directory '/usr/src/linux-headers-7.0.0-48-generic'
+
+$ make
+make -C /lib/modules/7.0.0-48-generic/build M=/home/vboxuser/T5-Driver/mdsk modules
+make[1]: Entering directory '/usr/src/linux-headers-7.0.0-48-generic'
+make[2]: Entering directory '/home/vboxuser/T5-Driver/mdsk'
+warning: the compiler differs from the one used to build the kernel
+  The kernel was built by: x86_64-linux-gnu-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+  You are using:           gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+warning: pahole version differs from the one used to build the kernel
+  The kernel was built with: 131
+  You are using:             0
+  CC [M]  mdsk.o
+  MODPOST Module.symvers
+  CC [M]  mdsk.mod.o
+  CC [M]  .module-common.o
+  LD [M]  mdsk.ko
+  BTF [M] mdsk.ko
+Skipping BTF generation for mdsk.ko due to unavailability of vmlinux
+make[2]: Leaving directory '/home/vboxuser/T5-Driver/mdsk'
+make[1]: Leaving directory '/usr/src/linux-headers-7.0.0-48-generic'
+
+$ ls -l mdsk.ko
+-rw-rw-r-- 1 vboxuser vboxuser 381056 Dec 13 21:49 mdsk.ko
+
+$ modinfo ./mdsk.ko
+filename:       /home/vboxuser/T5-Driver/mdsk/./mdsk.ko
+description:    Dois dispositivos de caracteres sobre um vetor compartilhado de 32 KiB
+author:         Joao
+license:        GPL
+srcversion:     9158F854E94FCC486C7C03B
+depends:        
+name:           mdsk
+retpoline:      Y
+vermagic:       7.0.0-48-generic SMP preempt mod_unload modversions 
+
+########## 4. Carregamento do modulo ##########
+
+$ sudo insmod mdsk.ko
+
+$ lsmod | grep mdsk
+mdsk                   16384  0
+
+$ sudo dmesg | tail -n 5
+[  517.409824] audit: type=1400 audit(1797198556.473:281): apparmor="AUDIT" operation="userns_create" class="namespace" info="Userns create - transitioning profile" profile="unconfined" pid=4370 comm="(ubuntu-insigh)" requested="userns_create" target="unprivileged_userns" execpath="/usr/lib/systemd/systemd-executor"
+[  517.410534] audit: type=1400 audit(1797198556.475:282): apparmor="DENIED" operation="capable" class="cap" profile="unprivileged_userns" pid=4370 comm="(ubuntu-insigh)" capability=21  capname="sys_admin"
+[  548.430599] mdsk: loading out-of-tree module taints kernel.
+[  548.430650] mdsk: module verification failed: signature and/or required key missing - tainting kernel
+[  548.436392] mdsk: carregado: major 239, 2 dispositivos, vetor de 32768 bytes
+
+########## 5. Verificacao dos dispositivos ##########
+
+$ ls -l /dev/mdsk*
+crw------- 1 root root 239, 0 Dec 13 21:49 /dev/mdsk0
+crw------- 1 root root 239, 1 Dec 13 21:49 /dev/mdsk1
+
+$ ls -l /sys/class/mdsk
+total 0
+lrwxrwxrwx 1 root root 0 Dec 13 21:49 mdsk0 -> ../../devices/virtual/mdsk/mdsk0
+lrwxrwxrwx 1 root root 0 Dec 13 21:49 mdsk1 -> ../../devices/virtual/mdsk/mdsk1
+
+$ grep mdsk /proc/devices
+239 mdsk
+
+########## 6. Testes manuais ##########
+
+-- vetor inicia zerado (0 bytes diferentes de zero, 32768 no total)
+
+$ sudo cat /dev/mdsk0 | tr -d '\000' | wc -c
+0
+
+$ sudo cat /dev/mdsk0 | wc -c
+32768
+
+-- escrita por mdsk0, leitura por mdsk1
+
+$ echo ola | sudo tee /dev/mdsk0
+ola
+
+$ sudo head -c 4 /dev/mdsk1 | od -c
+0000000   o   l   a  \n
+0000004
+
+-- escrever 40 KiB para em 32768 bytes
+
+$ sudo dd if=/dev/urandom of=/dev/mdsk0 bs=1024 count=40
+dd: IO error: No space left on device
+
+-- rmmod com dispositivo aberto deve falhar
+
+$ sudo sh -c "exec 3</dev/mdsk0; rmmod mdsk"
+rmmod: ERROR: Module mdsk is in use
+
+########## 7. Aplicacao de teste ##########
+
+$ gcc -Wall -Wextra -O2 -o teste teste.c
+
+$ sudo ./teste
+Teste do driver mdsk
+
+=== 1. Abertura simultanea de mdsk0 e mdsk1 ===
+  open(/dev/mdsk0) = 3
+  open(/dev/mdsk1) = 4
+  [  OK  ] os dois dispositivos estao abertos ao mesmo tempo
+  posicoes: mdsk0 = 0, mdsk1 = 0
+  [  OK  ] ponteiros comecam no inicio do vetor
+
+=== 2. Escrita atraves de mdsk0 ===
+  mensagem: "Ola do mdsk0"
+  write(mdsk0, 12 bytes) = 12
+  [  OK  ] todos os bytes foram escritos
+  posicoes: mdsk0 = 12, mdsk1 = 0
+  [  OK  ] so o ponteiro de mdsk0 avancou
+
+=== 3. Leitura dos mesmos dados atraves de mdsk1 ===
+  read(mdsk1, 12 bytes) = 12
+  lido: "Ola do mdsk0"
+  [  OK  ] dados lidos por mdsk1 = dados escritos por mdsk0
+
+=== 4. Independencia dos ponteiros ===
+  mensagem: "Segunda mensagem"
+  write(mdsk0, 16 bytes) = 16
+  posicoes: mdsk0 = 28, mdsk1 = 12
+  [  OK  ] cada ponteiro avancou so com as operacoes do seu dispositivo
+  read(mdsk1, 16 bytes) = 16
+  lido: "Segunda mensagem"
+  [  OK  ] mdsk1 continuou de onde tinha parado
+  fechando e reabrindo mdsk1
+  open(/dev/mdsk1) = 4
+  posicoes: mdsk0 = 28, mdsk1 = 0
+  [  OK  ] mdsk1 voltou ao inicio e mdsk0 ficou onde estava
+  read(mdsk1, 12 bytes) = 12
+  [  OK  ] o conteudo foi preservado apos o fechamento
+
+=== 5. Limite de capacidade do vetor (32768 bytes) ===
+  open(/dev/mdsk0) = 3
+  open(/dev/mdsk1) = 4
+  write(mdsk0, 4096 bytes) = 4096
+  write(mdsk0, 4096 bytes) = 4096
+  write(mdsk0, 4096 bytes) = 4096
+  write(mdsk0, 4096 bytes) = 4096
+  write(mdsk0, 4096 bytes) = 4096
+  write(mdsk0, 4096 bytes) = 4096
+  write(mdsk0, 4096 bytes) = 4096
+  write(mdsk0, 4096 bytes) = 4096
+  total escrito = 32768
+  [  OK  ] o vetor foi preenchido por completo
+  write(mdsk0, 4096 bytes) = -1 -> No space left on device
+  [  OK  ] escrita com o vetor cheio falha com ENOSPC
+  lseek(mdsk0, 32760)
+  write(mdsk0, 20 bytes) = 8
+  [  OK  ] escrita parcial: transferiu so os 8 bytes que cabiam
+  [  OK  ] ponteiro parou exatamente no fim do vetor
+  total lido por mdsk1 = 32768
+  [  OK  ] conteudo lido por mdsk1 confere byte a byte
+  read(mdsk1, 4096 bytes) = 0
+  [  OK  ] leitura no fim do vetor indica EOF (0)
+  [  OK  ] lseek alem do fim e rejeitado com EINVAL
+
+=== 6. Reabertura de um dispositivo ja aberto ===
+  open(/dev/mdsk0) = 3
+  segundo open(/dev/mdsk0) = -1 (Device or resource busy)
+  [  OK  ] segunda abertura no mesmo processo falha com EBUSY
+  [  OK  ] abertura por outro processo falha com EBUSY
+  mdsk0 fechado
+  open(/dev/mdsk0) = 3
+  [  OK  ] apos o fechamento, a abertura volta a funcionar
+
+=== 7. Concorrencia entre mdsk0 e mdsk1 (mutex) ===
+  processo A: escreve 'A' em mdsk0; processo B: escreve 'B' e le em mdsk1
+  B faz 2000 rodadas de 32768 bytes; A escreve sem parar ate B terminar
+  [  OK  ] processo A escreveu durante todo o teste, sem erros
+  [  OK  ] processo B nunca leu dados intercalados
+
+=== Resultado: 21 de 21 verificacoes OK ===
+codigo de saida: 0
+
+$ sudo dmesg | tail -n 30
+[  548.575947] mdsk: mdsk0: aberto
+[  548.576054] mdsk: mdsk0: fechado
+[  548.595660] mdsk: mdsk0: aberto
+[  548.595764] mdsk: mdsk0: fechado
+[  548.617582] mdsk: mdsk1: aberto
+[  548.617704] mdsk: mdsk1: fechado
+[  548.637146] mdsk: mdsk0: aberto
+[  548.637393] mdsk: mdsk0: fechado
+[  548.658646] mdsk: mdsk0: aberto
+[  548.662125] mdsk: mdsk0: fechado
+[  548.912970] mdsk: mdsk0: aberto
+[  548.912979] mdsk: mdsk1: aberto
+[  548.912988] mdsk: mdsk1: fechado
+[  548.912990] mdsk: mdsk1: aberto
+[  548.912992] mdsk: mdsk0: fechado
+[  548.912993] mdsk: mdsk1: fechado
+[  548.912994] mdsk: mdsk0: aberto
+[  548.912996] mdsk: mdsk1: aberto
+[  548.913038] mdsk: mdsk0: fechado
+[  548.913039] mdsk: mdsk1: fechado
+[  548.913040] mdsk: mdsk0: aberto
+[  548.913042] mdsk: mdsk0: abertura recusada, dispositivo em uso
+[  548.914059] mdsk: mdsk0: abertura recusada, dispositivo em uso
+[  548.914114] mdsk: mdsk0: fechado
+[  548.914118] mdsk: mdsk0: aberto
+[  548.914120] mdsk: mdsk0: fechado
+[  548.916231] mdsk: mdsk0: aberto
+[  548.916292] mdsk: mdsk1: aberto
+[  548.949076] mdsk: mdsk1: fechado
+[  548.950012] mdsk: mdsk0: fechado
+
+########## 8. Remocao do modulo ##########
+
+$ sudo rmmod mdsk
+
+$ lsmod | grep mdsk || echo "(modulo nao esta carregado)"
+(modulo nao esta carregado)
+
+$ ls -l /dev/mdsk*
+ls: cannot access '/dev/mdsk*': No such file or directory
+
+$ sudo dmesg | tail -n 3
+[  548.949076] mdsk: mdsk1: fechado
+[  548.950012] mdsk: mdsk0: fechado
+[  549.007132] mdsk: removido
+
+Fim. Saida gravada em evidencias.txt
